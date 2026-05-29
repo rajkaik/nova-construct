@@ -263,6 +263,7 @@
   var HILITE_ID = NS + "highlight";
   var SELECTED_ATTR = "data-ed-selected";
   var STYLE_ID = NS + "style";
+  var SCRIPT_TYPE_ATTR = "data-ed-script-type";
 
   // ---- editor chrome elements ----
   var fileInput   = document.getElementById("fileInput");
@@ -326,11 +327,21 @@
     updateEditCount();
 
     if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
-    var blob = new Blob([html], { type: "text/html" });
-    blobUrl = URL.createObjectURL(blob);
+
+    // Parse the HTML without executing it, then neutralize the page's own
+    // scripts so they can't run, redirect the frame, or swallow our clicks
+    // while editing. Originals are restored on export (see serializeClean).
+    var parsed = new DOMParser().parseFromString(html, "text/html");
+    parsed.querySelectorAll("script").forEach(function (s) {
+      s.setAttribute(SCRIPT_TYPE_ATTR, s.getAttribute("type") || "");
+      s.setAttribute("type", "text/ed-disabled");
+    });
+    var serialized = "<!DOCTYPE html>\n" + parsed.documentElement.outerHTML;
 
     frame.addEventListener("load", onFrameLoad, { once: true });
-    frame.src = blobUrl;
+    // srcdoc makes the framed document same-origin with this editor, so the
+    // picker works even when editor.html is opened straight from disk (file://).
+    frame.srcdoc = serialized;
 
     filenameEl.textContent = currentFileName;
     dropzone.classList.add("hidden");
@@ -682,6 +693,12 @@
     // strip our selection marker attribute wherever it was applied
     clone.querySelectorAll("[" + SELECTED_ATTR + "]").forEach(function (n) {
       n.removeAttribute(SELECTED_ATTR);
+    });
+    // restore the page's original scripts (undo the editing-time neutralization)
+    clone.querySelectorAll("[" + SCRIPT_TYPE_ATTR + "]").forEach(function (n) {
+      var orig = n.getAttribute(SCRIPT_TYPE_ATTR);
+      if (orig) n.setAttribute("type", orig); else n.removeAttribute("type");
+      n.removeAttribute(SCRIPT_TYPE_ATTR);
     });
     return "<!DOCTYPE html>\n" + clone.outerHTML;
   }
